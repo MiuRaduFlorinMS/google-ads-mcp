@@ -14,10 +14,30 @@
 
 """Test cases for the search tool."""
 
+import json
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch, mock_open
 
 from ads_mcp.tools import search
+
+
+class TestSearchToolRegistration(unittest.IsolatedAsyncioTestCase):
+    """Test cases for the published `search` tool definition."""
+
+    async def test_published_description_includes_hints_and_resources(self):
+        """Tests that clients receive the full generated description.
+
+        The description must not stop at the docstring's `Args:` section, or
+        the hints and the list of valid resources never reach the model.
+        """
+        tools = await search.search_mcp.list_tools()
+        tool = next(t for t in tools if t.name == "search")
+        self.assertIn("### Hints", tool.description)
+        self.assertIn("### Valid resources", tool.description)
+        self.assertIn("campaign", tool.description)
+        self.assertIn("get_resource_metadata", tool.description)
 
 
 class TestSearch(unittest.TestCase):
@@ -42,15 +62,23 @@ class TestSearch(unittest.TestCase):
             {"id": 2, "name": "C2"},
         ]
 
-        # Call search
-        results = search.search(
-            customer_id="1234567890",
-            fields=["campaign.id", "campaign.name"],
-            resource="campaign",
-            conditions=["campaign.status = 'ENABLED'"],
-            orderings=["campaign.name ASC"],
-            limit=10,
-        )
+        # Call search (fork behavior: rows are written to a JSON file and a
+        # text summary is returned).
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"NAO_SHARED_DATA_DIR": tmp}
+        ):
+            results = search.search(
+                customer_id="1234567890",
+                fields=["campaign.id", "campaign.name"],
+                resource="campaign",
+                conditions=["campaign.status = 'ENABLED'"],
+                orderings=["campaign.name ASC"],
+                limit=10,
+            )
+            files = os.listdir(tmp)
+            self.assertEqual(len(files), 1)
+            with open(os.path.join(tmp, files[0])) as f:
+                saved_rows = json.load(f)
 
         # Verify query
         expected_query = (
@@ -65,9 +93,12 @@ class TestSearch(unittest.TestCase):
         )
 
         # Verify results
-        self.assertEqual(len(results), 2)
-        self.assertEqual(results[0]["id"], 1)
-        self.assertEqual(results[1]["name"], "C2")
+        self.assertEqual(
+            saved_rows, [{"id": 1, "name": "C1"}, {"id": 2, "name": "C2"}]
+        )
+        self.assertEqual(len(results), 1)
+        self.assertIn("(2 rows)", results[0])
+        self.assertIn("read_json_auto", results[0])
 
     @patch("ads_mcp.utils.get_googleads_service")
     @patch("ads_mcp.utils.format_output_row")
@@ -114,6 +145,38 @@ class TestSearch(unittest.TestCase):
             resource="campaign",
         )
 
+        mock_get_service.assert_called_once_with(
+            "GoogleAdsService", login_customer_id=None
+        )
+        mock_service.search_stream.assert_called_once_with(
+            customer_id="1234567890",
+            query="SELECT campaign.id FROM campaign PARAMETERS omit_unselected_resource_names=true",
+        )
+
+    @patch("ads_mcp.utils.get_googleads_service")
+    @patch("ads_mcp.utils.format_output_row")
+    def test_search_with_login_customer_id(
+        self, mock_format_row, mock_get_service
+    ):
+        """Tests that search forwards login_customer_id to get_googleads_service."""
+        mock_service = MagicMock()
+        mock_get_service.return_value = mock_service
+
+        mock_batch = MagicMock()
+        mock_batch.results = []
+        mock_batch.field_mask.paths = ["campaign.id"]
+        mock_service.search_stream.return_value = [mock_batch]
+
+        search.search(
+            customer_id="123-456-7890",
+            fields=["campaign.id"],
+            resource="campaign",
+            login_customer_id="999-888-7777",
+        )
+
+        mock_get_service.assert_called_once_with(
+            "GoogleAdsService", login_customer_id="999-888-7777"
+        )
         mock_service.search_stream.assert_called_once_with(
             customer_id="1234567890",
             query="SELECT campaign.id FROM campaign PARAMETERS omit_unselected_resource_names=true",
@@ -131,6 +194,7 @@ class TestSearch(unittest.TestCase):
                 description = search._search_tool_description()
                 self.assertIn("resource1: field1, field2", description)
                 self.assertIn("Language Grammar", description)
+                self.assertIn("Hints for historical metrics", description)
 
     def test_search_tool_description_file_not_found(self):
         """Tests that the tool description handles missing file correctly."""

@@ -14,7 +14,6 @@
 
 """Entry point for the MCP server."""
 
-import logging
 import os
 
 from ads_mcp.coordinator import mcp
@@ -32,13 +31,7 @@ from ads_mcp.resources import (
 )  # noqa: F401
 
 
-def configure_safe_http_logging() -> None:
-    """Prevent OAuth access tokens in query strings from reaching INFO logs."""
-    logging.getLogger("httpx2").setLevel(logging.WARNING)
-
-
 def run_server() -> None:
-    configure_safe_http_logging()
     _CLIENT_ID = os.environ.get("GOOGLE_ADS_MCP_OAUTH_CLIENT_ID")
     _CLIENT_SECRET = os.environ.get("GOOGLE_ADS_MCP_OAUTH_CLIENT_SECRET")
     port = int(os.environ.get("PORT", "8080"))
@@ -51,7 +44,19 @@ def run_server() -> None:
             uvicorn_config={"access_log": False},
         )
     else:
-        mcp.run()
+        # MCP_TRANSPORT: "stdio" (default), "sse" or "streamable-http".
+        # HTTP transports are used for Cloud Run; credentials then come from
+        # Application Default Credentials (the attached service account).
+        transport = os.environ.get("MCP_TRANSPORT", "stdio").lower()
+        if transport in ("sse", "streamable-http"):
+            mcp.run(
+                transport=transport,
+                port=port,
+                host="0.0.0.0",
+                uvicorn_config={"access_log": False},
+            )
+        else:
+            mcp.run()
 
 
 if __name__ == "__main__":
