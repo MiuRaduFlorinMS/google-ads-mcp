@@ -37,3 +37,5 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 .nox/
+# Local search output (written by the fork's search tool)
+google_ads_data/

@@ -1,0 +1,12 @@
+.git
+google_ads_data/
+build/
+dist/
+*.egg-info/
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.nox/
+tests/
