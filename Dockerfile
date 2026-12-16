@@ -16,7 +16,9 @@ RUN uv venv /app/venv
 RUN uv pip install --python /app/venv/bin/python .
 
 # Install the stdio-to-HTTP bridge in the separate system environment.
-RUN uv pip install --system "mcp-proxy==0.9.0"
+# mcp-proxy 0.9.0 pulls mcp 1.9.4, which imports a pydantic internal
+# (eval_type_backport) removed in pydantic 2.12+ — pin pydantic below that.
+RUN uv pip install --system "mcp-proxy==0.9.0" "pydantic<2.12"
 
 # Expose port 8080 (default for Cloud Run)
 EXPOSE 8080

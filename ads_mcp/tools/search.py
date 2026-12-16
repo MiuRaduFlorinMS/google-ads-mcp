@@ -28,6 +28,80 @@ from google.ads.googleads.errors import GoogleAdsException
 from fastmcp.exceptions import ToolError
 
 
+PREVIEW_ROWS = 3
+PREVIEW_MAX_CHARS = 100
+
+# Money metrics reported in micros even though their names don't say so.
+_MICROS_METRICS_WITHOUT_SUFFIX = {
+    "average_cpc", "average_cpm", "average_cpe", "average_cpv", "average_cost",
+    "cost_per_conversion", "cost_per_all_conversions",
+    "cost_per_current_model_attributed_conversion",
+}
+
+
+def _is_micros(column: str) -> bool:
+    return "micros" in column or column.split(".")[-1] in _MICROS_METRICS_WITHOUT_SUFFIX
+
+
+def _describe_type(values: List[Any]) -> str:
+    """Name the JSON type of a column for the schema summary returned to the model."""
+    kinds = set()
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            kinds.add("BOOLEAN")
+        elif isinstance(value, int):
+            kinds.add("BIGINT")
+        elif isinstance(value, float):
+            kinds.add("DOUBLE")
+        elif isinstance(value, str):
+            kinds.add("VARCHAR")
+        elif isinstance(value, list):
+            kinds.add("LIST")
+        else:
+            kinds.add("STRUCT")
+    if kinds == {"BIGINT", "DOUBLE"}:
+        return "DOUBLE"
+    return "/".join(sorted(kinds)) or "NULL"
+
+
+def _preview_value(value: Any) -> Any:
+    """Shorten long text and nested values so the preview stays small."""
+    if isinstance(value, (list, dict)):
+        value = json.dumps(value)
+    if isinstance(value, str) and len(value) > PREVIEW_MAX_CHARS:
+        return value[:PREVIEW_MAX_CHARS] + "..."
+    return value
+
+
+def _units_note(columns: List[str], rows: List[Dict]) -> str:
+    """Explain units for the selected fields, since they can't be inferred from the values."""
+    notes = []
+    micros_columns = [column for column in columns if _is_micros(column)]
+    if micros_columns:
+        notes.append(
+            f"{', '.join(micros_columns)} are in micros (millionths of the account currency): "
+            "divide by 1,000,000 (e.g. cost_micros 12340000 = 12.34)."
+        )
+    if any(
+        column.endswith(("ctr", "_rate", "_share")) for column in columns
+    ):
+        notes.append(
+            "ctr, *_rate and *_share fields are fractions (0.052 = 5.2%), unlike Meta Ads where ctr is already a percentage."
+        )
+    if "customer.currency_code" in columns:
+        currencies = sorted(
+            {row["customer.currency_code"] for row in rows if row.get("customer.currency_code")}
+        )
+        notes.append(f"Currency: {', '.join(currencies)} (customer.currency_code column).")
+    elif micros_columns:
+        notes.append(
+            "Currency is not in the file; select customer.currency_code before reporting money values."
+        )
+    return " ".join(notes)
+
+
 def search(
     customer_id: str | int,
     fields: List[str],
@@ -85,7 +159,10 @@ def search(
             return ["The Google Ads API returned 0 results for this query. Do not use DuckDB. Adjust your conditions and try again."]
 
         # 2. Dynamic Schema Extraction
-        detected_schema = list(final_output[0].keys())
+        detected_schema = {
+            column: _describe_type([row.get(column) for row in final_output])
+            for column in final_output[0].keys()
+        }
 
         # --- THE AUTOMATED DIRECTORY LOGIC ---
         # 1. Try to get the path from the environment, default to a folder named "shared_data" in the current directory
@@ -99,10 +176,25 @@ def search(
         
         with open(file_name, "w") as f:
             json.dump(final_output, f, indent=2)
+
+        preview = [
+            {column: _preview_value(value) for column, value in row.items() if value is not None}
+            for row in final_output[:PREVIEW_ROWS]
+        ]
+
         # 5. Return the instruction to Nao
         instruction_text = (
-            f"Data successfully saved to '{file_name}'.\n"
-            f"The schema matches your GAQL fields: {detected_schema}.\n"
+            f"Data successfully saved to '{file_name}' ({len(final_output)} rows).\n"
+            f"Request: customer_id={customer_id} query: {query}\n"
+            f"Columns and types: {json.dumps(detected_schema)}\n"
+        )
+        units_note = _units_note(list(detected_schema), final_output)
+        if units_note:
+            instruction_text += f"Units: {units_note}\n"
+        instruction_text += (
+            f"Preview (first {len(preview)} rows, NULL columns omitted, long values shortened): {json.dumps(preview)}\n"
+            "Notes: enum fields contain their names (e.g. 'ENABLED'). Column names contain dots, "
+            "so double-quote them in SQL, e.g. \"metrics.clicks\".\n"
             f"Use your execute_sql tool and DuckDB to query it: SELECT * FROM read_json_auto('{file_name}')"
         )
         
