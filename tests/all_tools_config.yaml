@@ -1,0 +1,8 @@
+# Test-only config: enables every namespace (the bundled default is read-only).
+namespaces:
+  customers: true
+  search: true
+  metadata: true
+  labels: true
+  assets: true
+  criteria: true

@@ -202,7 +202,7 @@ All mutate tools (`assets_create_asset`, `assets_upload_video_asset`, `labels_ma
 
 ### Configuring and Namespacing Tools
 
-Use `tools_config.yaml` to selectively enable or disable tool categories/tools and customize namespace prefixes. A default configuration with all categories enabled is bundled with the package.
+Use `tools_config.yaml` to selectively enable or disable tool categories/tools and customize namespace prefixes. In this fork the bundled default is **read-only**: the mutate categories (`labels`, `assets`, `criteria`) are disabled. Set them to `true` in a custom config (via `GOOGLE_ADS_MCP_TOOLS_CONFIG`) to enable write tools.
 
 The server resolves `tools_config.yaml` in the following order:
 1. Path specified by `GOOGLE_ADS_MCP_TOOLS_CONFIG`.
