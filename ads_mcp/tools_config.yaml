@@ -1,14 +1,15 @@
 # tools_config.yaml
 #
-# Tools configuration for the Google Ads MCP server.
-# Modify this file to enable/disable tool namespaces or set custom prefixes.
+# WRITE-ONLY variant of the Google Ads MCP server (branch: write-only).
+# Only the mutate tools are exposed; all read tools are disabled.
+# The read-only variant lives on the `main` branch.
+# All mutate tools keep upstream's propose-and-confirm workflow
+# (validate_only=True by default, checksum required to commit).
 
 namespaces:
-  customers: true
-  search: true
-  metadata: true
-  # Mutate (write) categories are DISABLED by default in this fork.
-  # Set a category to true to expose its write tools.
-  labels: false
-  assets: false
-  criteria: false
+  customers: false
+  search: false
+  metadata: false
+  labels: true
+  assets: true
+  criteria: true
